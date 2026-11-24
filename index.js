@@ -2,10 +2,10 @@ const mineflayer = require('mineflayer');
 const http = require('http');
 
 // Configuration
-// melamc.playmc.world uses an SRV record pointing directly to eu1.freegamehost.xyz:28430
 const CONFIG = {
-  host: process.env.MC_HOST || 'eu1.freegamehost.xyz',
-  port: parseInt(process.env.MC_PORT, 10) || 28430,
+  domain: process.env.MC_DOMAIN || 'melamc.playmc.world',
+  fallbackHost: 'eu3.freegamehost.xyz',
+  fallbackPort: 26623,
   username: process.env.MC_USERNAME || 'SoNar',
   passwordCommand: '/login tynorix$',
   passwordText: 'tynorix$',
@@ -17,7 +17,7 @@ const CONFIG = {
 // 1. Lightweight Web Server (Required by Railway, Render, and UptimeRobot)
 const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain' });
-  res.end(`Minecraft AFK Bot is alive. Connected to ${CONFIG.host}:${CONFIG.port}\n`);
+  res.end(`Minecraft AFK Bot is alive. Target Domain: ${CONFIG.domain}\n`);
 });
 
 server.on('error', (err) => {
@@ -189,16 +189,40 @@ async function handleLoginGui(window) {
   }, 3500);
 }
 
-function initBot() {
+// Dynamic SRV Resolver using DNS-over-HTTPS (Port 443)
+// Resolves latest host & port even when FreeGameHost restarts or changes server nodes
+async function resolveMinecraftServer(domain) {
+  try {
+    const res = await fetch(`https://cloudflare-dns.com/dns-query?name=_minecraft._tcp.${domain}&type=SRV`, {
+      headers: { 'accept': 'application/dns-json' },
+      signal: AbortSignal.timeout(4000)
+    });
+    const json = await res.json();
+    if (json.Answer && json.Answer.length > 0) {
+      const srv = json.Answer.find(a => a.type === 33);
+      if (srv && srv.data) {
+        const parts = srv.data.trim().split(/\s+/);
+        if (parts.length >= 4) {
+          const port = parseInt(parts[2], 10);
+          const host = parts[3].replace(/\.$/, '');
+          console.log(`[DNS] Dynamically resolved ${domain} -> ${host}:${port}`);
+          return { host, port };
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(`[DNS] Dynamic resolution notice (${err.message}), using fallback.`);
+  }
+
+  // Fallback to latest known node
+  return { host: CONFIG.fallbackHost, port: CONFIG.fallbackPort };
+}
+
+async function initBot() {
   isReconnecting = false;
 
-  // Resolve hostname if alias is given
-  let targetHost = CONFIG.host;
-  let targetPort = CONFIG.port;
-  if (targetHost === 'melamc.playmc.world') {
-    targetHost = 'eu1.freegamehost.xyz';
-    targetPort = 28430;
-  }
+  console.log(`[DNS] Resolving server address for ${CONFIG.domain}...`);
+  const { host: targetHost, port: targetPort } = await resolveMinecraftServer(CONFIG.domain);
 
   console.log(`[Bot] Connecting to ${targetHost}:${targetPort} as ${CONFIG.username} (Version: ${CONFIG.version})...`);
 
