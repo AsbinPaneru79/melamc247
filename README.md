@@ -1,7 +1,7 @@
 # Minecraft AFK Bot (Mineflayer 1.8.9)
 
 A Minecraft AFK bot created with Mineflayer that:
-- Connects to server `melamc.playmc.world` with username `SoNar` on version `1.8.9`.
+- Connects to server `mela.mcsh.gg` with username `SoNar` on version `1.8.9`.
 - Sends `/login tynorix$` upon entering the server.
 - Moves continuously 7 blocks left and 7 blocks right to prevent AFK kicks.
 - Automatically reconnects if kicked or disconnected.

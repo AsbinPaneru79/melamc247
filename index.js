@@ -3,9 +3,9 @@ const http = require('http');
 
 // Configuration
 const CONFIG = {
-  domain: process.env.MC_DOMAIN || 'melamc.playmc.world',
-  fallbackHost: 'eu3.freegamehost.xyz',
-  fallbackPort: 26623,
+  domain: process.env.MC_DOMAIN || 'mela.mcsh.gg',
+  fallbackHost: 'mela.mcsh.gg',
+  fallbackPort: 25565,
   username: process.env.MC_USERNAME || 'SoNar',
   passwordCommand: '/login tynorix$',
   passwordText: 'tynorix$',
@@ -109,38 +109,64 @@ function startAntiAfkLoop() {
   movementTimeout = setTimeout(stepForward, PAUSE_TIME_MS);
 }
 
-// 3. GUI Login Handler (Types password into text box and clicks green button)
+// 3. GUI Login Handler
+let isHandlingGui = false;
+
 async function handleLoginGui(window) {
-  console.log(`[GUI] Window opened: type="${window.type || 'unknown'}", title="${window.title || ''}"`);
+  if (isHandlingGui) return;
+  isHandlingGui = true;
+  setTimeout(() => { isHandlingGui = false; }, 4000);
 
-  // 1. Type password 'tynorix$' into the box (Anvil / Item Name packet)
-  const password = CONFIG.passwordText;
-  for (let i = 1; i <= password.length; i++) {
-    const substr = password.substring(0, i);
-    try {
-      if (bot.supportFeature && bot.supportFeature('useMCItemName')) {
-        bot._client.writeChannel('MC|ItemName', substr);
-      } else {
-        bot._client.write('name_item', { name: substr });
+  const windowType = (window.type || '').toLowerCase();
+  console.log(`[GUI] Window opened: type="${windowType}", title="${window.title || ''}", total slots=${window.slots ? window.slots.length : 0}`);
+
+  // Dump all slots to console for inspection
+  if (window.slots && window.slots.length > 0) {
+    for (let slot = 0; slot < window.slots.length; slot++) {
+      const it = window.slots[slot];
+      if (it) {
+        console.log(`[GUI Slot ${slot}] name="${it.name}", displayName="${it.displayName || ''}", customName="${it.customName || ''}"`);
       }
-    } catch (e) {
-      try {
-        bot._client.write('custom_payload', {
-          channel: 'MC|ItemName',
-          data: Buffer.from(substr, 'utf8')
-        });
-      } catch (err) {}
     }
-    await new Promise((r) => setTimeout(r, 60));
   }
-  console.log(`[GUI] Typed "${password}" into the login box.`);
 
-  // 2. Wait for server to update items in the window
-  await new Promise((r) => setTimeout(r, 600));
+  // Only send Anvil rename packet if window is ACTUALLY an anvil to avoid DecoderException
+  const isAnvil = windowType.includes('anvil');
+  if (isAnvil) {
+    const password = CONFIG.passwordText;
+    console.log(`[GUI] Anvil window detected. Typing "${password}" into the box...`);
+    for (let i = 1; i <= password.length; i++) {
+      const substr = password.substring(0, i);
+      try {
+        if (bot.supportFeature && bot.supportFeature('useMCItemName')) {
+          bot._client.writeChannel('MC|ItemName', substr);
+        } else {
+          bot._client.write('name_item', { name: substr });
+        }
+      } catch (e) {
+        try {
+          bot._client.write('custom_payload', {
+            channel: 'MC|ItemName',
+            data: Buffer.from(substr, 'utf8')
+          });
+        } catch (err) {}
+      }
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    console.log(`[GUI] Typed "${password}" into the anvil box.`);
+    await new Promise((r) => setTimeout(r, 600));
+  }
 
-  // 3. Find and click the green login button below / output slot
+  // Also send chat login command just in case
+  setTimeout(() => {
+    if (bot) {
+      console.log(`[GUI] Sending chat login fallback: ${CONFIG.passwordCommand}`);
+      bot.chat(CONFIG.passwordCommand);
+    }
+  }, 500);
+
+  // Search window slots for green login button or confirm item
   let clicked = false;
-
   if (window.slots && window.slots.length > 0) {
     for (let slot = 0; slot < window.slots.length; slot++) {
       const item = window.slots[slot];
@@ -150,18 +176,20 @@ async function handleLoginGui(window) {
       const displayName = (item.displayName || '').toLowerCase();
       const customName = (item.customName || '').toLowerCase();
 
-      // Check for green items (lime/green wool, glass, emerald, concrete) or text matching login/confirm
+      // Check for green items or text matching login / confirm / enter
       const isGreen = name.includes('lime') || name.includes('green') || name.includes('emerald');
       const isLoginText = displayName.includes('login') || displayName.includes('log in') ||
                           displayName.includes('confirm') || displayName.includes('submit') ||
-                          customName.includes('login');
+                          customName.includes('login') || customName.includes('confirm');
 
       if (isGreen || isLoginText) {
-        console.log(`[GUI] Found green login button at slot ${slot} (${item.name} / "${item.displayName || ''}"). Clicking...`);
+        console.log(`[GUI] Found green/login button at slot ${slot} (${item.name} / "${item.displayName || ''}"). Clicking...`);
         try {
-          await bot.clickWindow(slot, 0, 0);
-          clicked = true;
-          break;
+          if (bot && bot.currentWindow) {
+            await bot.clickWindow(slot, 0, 0);
+            clicked = true;
+            break;
+          }
         } catch (err) {
           console.warn(`[GUI] Error clicking slot ${slot}:`, err.message);
         }
@@ -170,17 +198,19 @@ async function handleLoginGui(window) {
   }
 
   // Fallback for Anvil GUI: slot 2 is the output/result slot
-  if (!clicked && (window.type.includes('anvil') || (window.slots && window.slots.length === 3))) {
-    console.log('[GUI] Anvil window detected: Clicking slot 2 (output button)...');
+  if (!clicked && isAnvil) {
+    console.log('[GUI] Clicking anvil output slot 2...');
     try {
-      await bot.clickWindow(2, 0, 0);
-      clicked = true;
+      if (bot && bot.currentWindow) {
+        await bot.clickWindow(2, 0, 0);
+        clicked = true;
+      }
     } catch (err) {
       console.warn('[GUI] Error clicking anvil slot 2:', err.message);
     }
   }
 
-  // 4. Resume anti-AFK movement after unfreeze
+  // Resume anti-AFK movement after unfreeze
   setTimeout(() => {
     if (bot) {
       console.log('[Bot] Login window processed. Resuming 7-block anti-AFK movement!');
